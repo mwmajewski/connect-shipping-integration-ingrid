@@ -1,6 +1,6 @@
 {
   "name": "shipping-integration-ingrid",
-  "version": "3.3.5.9-pierce-2",
+  "version": "3.3.5.9-pierce-3",
   "description": "shipping integration ingrid connector",
   "main": "dist/server.js",
   "scripts": {
