@@ -40,6 +40,15 @@ const isRetryableAddressWriteFailure = (error: unknown): boolean => {
 };
 
 /**
+ * Commercetools rejects a `setShippingAddress` action with this message when the address already
+ * matches the order's current one - not a real failure, just a no-op (e.g. a Pub/Sub redelivery
+ * after a prior invocation already wrote the same address).
+ */
+const isAddressAlreadyUpToDate = (error: unknown): boolean =>
+  error instanceof Error &&
+  /'shippingAddress' has no changes/i.test(error.message);
+
+/**
  * Exposed event POST endpoint.
  * Receives the Pub/Sub message and works with it
  *
@@ -187,11 +196,18 @@ export const post = async (request: Request, response: Response) => {
           if (isRetryableAddressWriteFailure(error)) {
             throw error;
           }
-          // A permanent rejection (e.g. invalid address data) won't succeed on retry - log it and
-          // continue so it doesn't block the transport order ID and shipment state updates below.
-          logger.error(
-            `Failed to update shipping address for order ID ${orderId}: ${error instanceof Error ? error.message : String(error)}`
-          );
+          if (isAddressAlreadyUpToDate(error)) {
+            logger.info(
+              `Shipping address for order ID ${orderId} already matches the Ingrid delivery address, no update needed.`
+            );
+          } else {
+            // A permanent rejection (e.g. invalid address data) won't succeed on retry - log it
+            // and continue so it doesn't block the transport order ID and shipment state updates
+            // below.
+            logger.error(
+              `Failed to update shipping address for order ID ${orderId}: ${error instanceof Error ? error.message : String(error)}`
+            );
+          }
         }
       } else {
         logger.error(
