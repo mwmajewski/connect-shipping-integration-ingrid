@@ -44,6 +44,7 @@
   },
   "overrides": {
     "path-to-regexp": "3.3.0",
-    "compression": "1.8.2"
+    "compression": "1.8.2",
+    "cross-spawn": "7.1.2"
   }
 }
