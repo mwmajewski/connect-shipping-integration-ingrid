@@ -1,7 +1,7 @@
 {
   "name": "enabler",
   "private": true,
-  "version": "3.3.5.8-pierce",
+  "version": "3.3.5.9-pierce-4",
   "type": "module",
   "scripts": {
     "dev": "vite --port 3000",
@@ -44,6 +44,7 @@
   },
   "overrides": {
     "path-to-regexp": "3.3.0",
-    "compression": "1.8.2"
+    "compression": "1.8.2",
+    "cross-spawn": "7.1.2"
   }
 }
