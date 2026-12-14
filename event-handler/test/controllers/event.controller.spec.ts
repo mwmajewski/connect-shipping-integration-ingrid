@@ -57,6 +57,22 @@ describe('Event Controller', () => {
 
     (logger.info as MockFn).mockImplementation(() => undefined);
     (logger.error as MockFn).mockImplementation(() => undefined);
+    (logger.warn as MockFn).mockImplementation(() => undefined);
+
+    // Default: the pre-completion staleness check (event.controller.ts) sees an empty Ingrid
+    // cart, which matches an order mock with no lineItems - so by default it finds nothing
+    // stale and doesn't call updateCheckoutSession. Tests about that check itself override this
+    // with their own mockResolvedValueOnce/mockRejectedValueOnce.
+    (IngridApiClient.prototype.getCheckoutSession as MockFn).mockResolvedValue({
+      session: {
+        cart: {
+          total_value: 0,
+          total_discount: 0,
+          items: [],
+          cart_id: 'default-cart-id',
+        },
+      },
+    });
   });
 
   it('should successfully process a valid event', async () => {
@@ -405,6 +421,363 @@ describe('Event Controller', () => {
       'Ready'
     );
     expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  it('shouldCorrectIngridSessionCart_whenCartIsStaleComparedToOrder', async () => {
+    const mockOrderId = 'test-order-id';
+    (PubSubValidator.validateRequestBody as MockFn).mockReturnValue({});
+    (PubSubValidator.validateMessageFormat as MockFn).mockReturnValue({});
+    (PubSubValidator.decodeMessageData as MockFn).mockReturnValue({
+      notificationType: 'Message',
+      projectKey: 'dummy-project-key',
+      id: 'dummy-message-id',
+      version: 1,
+      sequenceNumber: 1,
+      resource: { typeId: 'order', id: mockOrderId },
+      resourceVersion: 1,
+      type: 'OrderCreated',
+      order: {
+        id: mockOrderId,
+      },
+    });
+    (PubSubValidator.validateDecodedMessage as MockFn).mockReturnValue(
+      mockOrderId
+    );
+
+    // The order that was actually placed only has one line item - the cart Ingrid has on
+    // file for the session still has a second item ("STALE-SKU") that was removed from the
+    // commercetools cart after the last /sessions/init or /sessions/update call.
+    const mockOrderLineItems = [
+      {
+        name: { 'en-US': 'Kept Item' },
+        variant: { sku: 'KEPT-SKU' },
+        quantity: 1,
+        price: {
+          value: {
+            type: 'centPrecision',
+            currencyCode: 'EUR',
+            centAmount: 1000,
+            fractionDigits: 2,
+          },
+        },
+        totalPrice: {
+          type: 'centPrecision',
+          currencyCode: 'EUR',
+          centAmount: 1000,
+          fractionDigits: 2,
+        },
+      },
+    ] as unknown as import('@commercetools/platform-sdk').LineItem[];
+
+    const mockOrder = {
+      body: {
+        cart: {
+          obj: {
+            custom: {
+              fields: {
+                ingridSessionId: mockIngridSessionId,
+              },
+            },
+          },
+        },
+        orderNumber: 'test-order-number',
+        id: mockOrderId,
+        locale: 'en-US',
+        lineItems: mockOrderLineItems,
+        custom: {
+          fields: {
+            ingridAttributes: ['order-level-attribute'],
+          },
+        },
+        totalPrice: {
+          type: 'centPrecision',
+          currencyCode: 'EUR',
+          centAmount: 1000,
+          fractionDigits: 2,
+        },
+      },
+    };
+
+    const mockCommercetoolsGetOrders = mockApiRootOrderResponse(mockOrder);
+    (createApiRoot as MockFn).mockReturnValue({
+      orders: mockCommercetoolsGetOrders,
+    });
+
+    jest
+      .spyOn(updateClient, 'setTransportOrderId')
+      .mockResolvedValue(orderWithReadyShipmentState);
+
+    jest
+      .spyOn(updateClient, 'changeShipmentState')
+      .mockResolvedValue(orderWithReadyShipmentState);
+
+    const staleIngridSession: IngridCompleteSessionResponse = {
+      session: {
+        checkout_session_id: mockIngridSessionId,
+        status: 'COMPLETE',
+        updated_at: new Date().toISOString(),
+        cart: {
+          total_value: 1899,
+          total_discount: 0,
+          items: [
+            { sku: 'KEPT-SKU', name: 'Kept Item', quantity: 1, price: 1000 },
+            { sku: 'STALE-SKU', name: 'Stale Item', quantity: 1, price: 899 },
+          ],
+          cart_id: 'test-cart-id',
+        },
+        delivery_groups: [
+          {
+            addresses: {} as IngridAddresses,
+            category: {} as IngridDeliveryGroupCategory,
+            delivery_time: {} as IngridDeliveryGroupDeliveryTime,
+            group_id: '',
+            header: '',
+            items: [],
+            pricing: {} as IngridDeliveryGroupPricing,
+            selection: {} as IngridDeliveryGroupSelection,
+            shipping: {} as IngridDeliveryGroupShipping,
+            tos_id: 'dummy-tos-id',
+          },
+        ],
+        purchase_country: 'US',
+      },
+    };
+
+    (
+      IngridApiClient.prototype.getCheckoutSession as MockFn
+    ).mockResolvedValueOnce(staleIngridSession);
+    (
+      IngridApiClient.prototype.updateCheckoutSession as MockFn
+    ).mockResolvedValueOnce(staleIngridSession);
+    (
+      IngridApiClient.prototype.completeCheckoutSession as MockFn
+    ).mockResolvedValueOnce(staleIngridSession);
+
+    await post(mockRequest as Request, mockResponse as Response);
+
+    expect(
+      IngridApiClient.prototype.updateCheckoutSession
+    ).toHaveBeenCalledWith({
+      checkout_session_id: mockIngridSessionId,
+      cart: {
+        total_value: 1000,
+        total_discount: 0,
+        cart_id: 'test-cart-id',
+        items: [
+          {
+            sku: 'KEPT-SKU',
+            name: 'Kept Item',
+            quantity: 1,
+            price: 1000,
+            attributes: [],
+            discount: 0,
+            image_url: '',
+            weight: undefined,
+            dimensions: {
+              height: undefined,
+              width: undefined,
+              length: undefined,
+            },
+          },
+        ],
+        attributes: ['order-level-attribute'],
+      },
+    });
+    expect(mockResponse.status).toHaveBeenCalledWith(204);
+  });
+
+  it('shouldNotCorrectIngridSessionCart_whenCartMatchesOrder', async () => {
+    const mockOrderId = 'test-order-id';
+    (PubSubValidator.validateRequestBody as MockFn).mockReturnValue({});
+    (PubSubValidator.validateMessageFormat as MockFn).mockReturnValue({});
+    (PubSubValidator.decodeMessageData as MockFn).mockReturnValue({
+      notificationType: 'Message',
+      projectKey: 'dummy-project-key',
+      id: 'dummy-message-id',
+      version: 1,
+      sequenceNumber: 1,
+      resource: { typeId: 'order', id: mockOrderId },
+      resourceVersion: 1,
+      type: 'OrderCreated',
+      order: {
+        id: mockOrderId,
+      },
+    });
+    (PubSubValidator.validateDecodedMessage as MockFn).mockReturnValue(
+      mockOrderId
+    );
+
+    const mockOrderLineItems = [
+      {
+        name: { 'en-US': 'Matching Item' },
+        variant: { sku: 'MATCH-SKU' },
+        quantity: 2,
+        price: {
+          value: {
+            type: 'centPrecision',
+            currencyCode: 'EUR',
+            centAmount: 500,
+            fractionDigits: 2,
+          },
+        },
+        totalPrice: {
+          type: 'centPrecision',
+          currencyCode: 'EUR',
+          centAmount: 1000,
+          fractionDigits: 2,
+        },
+      },
+    ] as unknown as import('@commercetools/platform-sdk').LineItem[];
+
+    const mockOrder = {
+      body: {
+        cart: {
+          obj: {
+            custom: {
+              fields: {
+                ingridSessionId: mockIngridSessionId,
+              },
+            },
+          },
+        },
+        orderNumber: 'test-order-number',
+        id: mockOrderId,
+        locale: 'en-US',
+        lineItems: mockOrderLineItems,
+        totalPrice: {
+          type: 'centPrecision',
+          currencyCode: 'EUR',
+          centAmount: 1000,
+          fractionDigits: 2,
+        },
+      },
+    };
+
+    const mockCommercetoolsGetOrders = mockApiRootOrderResponse(mockOrder);
+    (createApiRoot as MockFn).mockReturnValue({
+      orders: mockCommercetoolsGetOrders,
+    });
+
+    jest
+      .spyOn(updateClient, 'setTransportOrderId')
+      .mockResolvedValue(orderWithReadyShipmentState);
+
+    jest
+      .spyOn(updateClient, 'changeShipmentState')
+      .mockResolvedValue(orderWithReadyShipmentState);
+
+    const matchingIngridSession: IngridCompleteSessionResponse = {
+      session: {
+        checkout_session_id: mockIngridSessionId,
+        status: 'COMPLETE',
+        updated_at: new Date().toISOString(),
+        cart: {
+          total_value: 1000,
+          total_discount: 0,
+          items: [
+            {
+              sku: 'MATCH-SKU',
+              name: 'Matching Item',
+              quantity: 2,
+              price: 500,
+            },
+          ],
+          cart_id: 'test-cart-id',
+        },
+        delivery_groups: [
+          {
+            addresses: {} as IngridAddresses,
+            category: {} as IngridDeliveryGroupCategory,
+            delivery_time: {} as IngridDeliveryGroupDeliveryTime,
+            group_id: '',
+            header: '',
+            items: [],
+            pricing: {} as IngridDeliveryGroupPricing,
+            selection: {} as IngridDeliveryGroupSelection,
+            shipping: {} as IngridDeliveryGroupShipping,
+            tos_id: 'dummy-tos-id',
+          },
+        ],
+        purchase_country: 'US',
+      },
+    };
+
+    (
+      IngridApiClient.prototype.getCheckoutSession as MockFn
+    ).mockResolvedValueOnce(matchingIngridSession);
+    (
+      IngridApiClient.prototype.completeCheckoutSession as MockFn
+    ).mockResolvedValueOnce(matchingIngridSession);
+
+    await post(mockRequest as Request, mockResponse as Response);
+
+    expect(
+      IngridApiClient.prototype.updateCheckoutSession
+    ).not.toHaveBeenCalled();
+    expect(mockResponse.status).toHaveBeenCalledWith(204);
+  });
+
+  it('shouldPropagateError_whenVerifyingIngridSessionCartFailsWithRetryableError', async () => {
+    const mockOrderId = 'test-order-id';
+    (PubSubValidator.validateRequestBody as MockFn).mockReturnValue({});
+    (PubSubValidator.validateMessageFormat as MockFn).mockReturnValue({});
+    (PubSubValidator.decodeMessageData as MockFn).mockReturnValue({
+      notificationType: 'Message',
+      projectKey: 'dummy-project-key',
+      id: 'dummy-message-id',
+      version: 1,
+      sequenceNumber: 1,
+      resource: { typeId: 'order', id: mockOrderId },
+      resourceVersion: 1,
+      type: 'OrderCreated',
+      order: {
+        id: mockOrderId,
+      },
+    });
+    (PubSubValidator.validateDecodedMessage as MockFn).mockReturnValue(
+      mockOrderId
+    );
+
+    const mockOrder = {
+      body: {
+        cart: {
+          obj: {
+            custom: {
+              fields: {
+                ingridSessionId: mockIngridSessionId,
+              },
+            },
+          },
+        },
+        orderNumber: 'test-order-number',
+        id: mockOrderId,
+        lineItems: [],
+      },
+    };
+
+    const mockCommercetoolsGetOrders = mockApiRootOrderResponse(mockOrder);
+    (createApiRoot as MockFn).mockReturnValue({
+      orders: mockCommercetoolsGetOrders,
+    });
+
+    const retryableError = new CustomError(
+      502,
+      'Failed to get session from Ingrid. Request failed with status code 503'
+    );
+    (
+      IngridApiClient.prototype.getCheckoutSession as MockFn
+    ).mockRejectedValueOnce(retryableError);
+
+    await expect(
+      post(mockRequest as Request, mockResponse as Response)
+    ).rejects.toBe(retryableError);
+
+    expect(
+      IngridApiClient.prototype.updateCheckoutSession
+    ).not.toHaveBeenCalled();
+    expect(
+      IngridApiClient.prototype.completeCheckoutSession
+    ).not.toHaveBeenCalled();
   });
 
   it('shouldNotBlockTransportOrderIdOrShipmentState_whenShippingAddressWriteIsPermanentlyRejected', async () => {
@@ -990,6 +1363,7 @@ describe('Event Controller', () => {
       body: {
         id: mockOrderId,
         version: mockVersion,
+        lineItems: [],
         cart: {
           obj: {
             custom: {
@@ -1048,6 +1422,9 @@ describe('Event Controller', () => {
 
     jest
       .spyOn(IngridApiClient.prototype, 'getCheckoutSession')
+      // called once for the pre-completion staleness check, then again for the status
+      // check after completeCheckoutSession's rejection
+      .mockResolvedValueOnce(mockIngridSessionResponse)
       .mockResolvedValueOnce(mockIngridSessionResponse);
 
     jest
