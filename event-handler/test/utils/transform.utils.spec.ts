@@ -5,6 +5,7 @@ import {
   calculateOrderTotalDiscount,
   deductShippingCostFromOrderTotalPrice,
   isIngridCartStaleAgainstOrder,
+  preserveRetainedShippingDates,
   transformCommercetoolsLineItemsToIngridCartItems,
   transformCustomFieldsToIngridAttributes,
 } from '../../src/utils/transform.utils';
@@ -443,6 +444,54 @@ describe('transform.utils', () => {
 
       // then
       expect(result[0].price).toBe(1000);
+    });
+  });
+
+  describe('preserveRetainedShippingDates', () => {
+    test('shouldReattachShippingDate_whenItemIsRetainedBySkuIgnoringCase', () => {
+      // given
+      const shippingDate = { start: '2026-01-01', end: '2026-01-03' };
+      const newItems = [
+        { sku: 'sku-1', name: 'Item', quantity: 1, price: 1000 },
+      ] as IngridCartItem[];
+      const existingItems = [
+        {
+          sku: 'SKU-1',
+          name: 'Item',
+          quantity: 1,
+          price: 1000,
+          shipping_date: shippingDate,
+        },
+      ] as IngridCartItem[];
+
+      // when
+      const result = preserveRetainedShippingDates(newItems, existingItems);
+
+      // then
+      expect(result[0].shipping_date).toEqual(shippingDate);
+    });
+
+    test('shouldLeaveItemUnchanged_whenNoMatchingExistingItemHasShippingDate', () => {
+      // given: a newly added item has no counterpart on the existing (stale) Ingrid cart
+      const newItems = [
+        { sku: 'NEW-SKU', name: 'New Item', quantity: 1, price: 1000 },
+      ] as IngridCartItem[];
+      const existingItems = [
+        {
+          sku: 'OTHER-SKU',
+          name: 'Other',
+          quantity: 1,
+          price: 500,
+          shipping_date: { start: '2026-01-01', end: '2026-01-03' },
+        },
+      ] as IngridCartItem[];
+
+      // when
+      const result = preserveRetainedShippingDates(newItems, existingItems);
+
+      // then
+      expect(result).toEqual(newItems);
+      expect(result[0].shipping_date).toBeUndefined();
     });
   });
 

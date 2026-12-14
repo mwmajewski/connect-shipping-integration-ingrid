@@ -19,6 +19,7 @@ import {
   calculateOrderTotalDiscount,
   deductShippingCostFromOrderTotalPrice,
   isIngridCartStaleAgainstOrder,
+  preserveRetainedShippingDates,
   transformCommercetoolsLineItemsToIngridCartItems,
   transformCustomFieldsToIngridAttributes,
   transformIngridAddressToCommercetoolsAddress,
@@ -161,9 +162,12 @@ export const post = async (request: Request, response: Response) => {
         checkout_session_id: ingridSessionId,
         cart: {
           ...sessionBeforeComplete.session.cart,
-          items: transformCommercetoolsLineItemsToIngridCartItems(
-            orderLineItems,
-            commercetoolsOrder.locale ?? 'en'
+          items: preserveRetainedShippingDates(
+            transformCommercetoolsLineItemsToIngridCartItems(
+              orderLineItems,
+              commercetoolsOrder.locale ?? 'en'
+            ),
+            sessionBeforeComplete.session.cart.items
           ),
           total_value:
             deductShippingCostFromOrderTotalPrice(commercetoolsOrder),

@@ -172,6 +172,7 @@ export type IngridCartItem = {
   attributes?: string[];
   discount?: number;
   image_url?: string;
+  shipping_date?: IngridShippingDate;
   weight?: unknown;
   dimensions?: {
     height?: unknown;

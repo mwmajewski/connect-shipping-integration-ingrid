@@ -87,9 +87,16 @@ export default class IngridApiClient {
         IngridUrls.DELIVERY_CHECKOUT + '/session.update'
       );
 
+      // Unlike completeCheckoutSession/getCheckoutSession, a 409 here is also retryable: it
+      // means the session's cart was concurrently modified on Ingrid's side (e.g. by the
+      // delivery widget) since it was last fetched, so the stale snapshot this update was built
+      // from is no longer valid - retrying (refetching and recomparing) can succeed where
+      // retrying a plain 4xx never would.
       const isRetryable =
         axios.isAxiosError(error) &&
-        (!error.response || error.response.status >= 500);
+        (!error.response ||
+          error.response.status >= 500 ||
+          error.response.status === 409);
 
       throw new CustomError(
         isRetryable ? 502 : 202,

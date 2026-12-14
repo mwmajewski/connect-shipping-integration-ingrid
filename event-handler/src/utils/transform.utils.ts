@@ -7,6 +7,7 @@ import type {
 import type {
   IngridCartItem,
   IngridDeliveryAddress,
+  IngridShippingDate,
 } from '../client/ingrid/types/ingrid.client.type';
 import { convertCentAmountToIngridAmount } from './money.utils';
 
@@ -45,7 +46,8 @@ export const transformIngridAddressToCommercetoolsAddress = (
  * an item will ship, computed from "now" plus the item's handling time, and is meant to be fixed
  * at checkout time. Recomputing it here (potentially after the order has already been placed)
  * would silently push the shipped promise later rather than reflect the one actually made to the
- * customer at checkout.
+ * customer at checkout. A caller correcting an existing session's cart should reattach the
+ * original `shipping_date` for items that are being kept, via `preserveRetainedShippingDates`.
  *
  * @param lineItems - commercetools order line items
  * @param locale - commercetools order locale
@@ -260,4 +262,41 @@ export const isIngridCartStaleAgainstOrder = (
   }
 
   return false;
+};
+
+/**
+ * Reattaches each retained item's `shipping_date` from the existing Ingrid cart onto its freshly
+ * transformed counterpart, matching by SKU (case-insensitively, same as `isIngridCartStaleAgainstOrder`).
+ *
+ * @remarks
+ * `transformCommercetoolsLineItemsToIngridCartItems` deliberately never sets `shipping_date`
+ * (see its own doc comment) - so replacing a stale session's `items` with its output wholesale
+ * would silently drop the already-committed dispatch date for every item that's actually being
+ * kept, not just the ones that caused the staleness.
+ *
+ * @param newItems - freshly transformed items, built from the commercetools order
+ * @param existingItems - items currently on the Ingrid session's cart
+ *
+ * @returns {IngridCartItem[]} `newItems` with `shipping_date` restored where a match was found
+ */
+export const preserveRetainedShippingDates = (
+  newItems: IngridCartItem[],
+  existingItems: IngridCartItem[]
+): IngridCartItem[] => {
+  const existingShippingDateBySku = new Map<string, IngridShippingDate>();
+  existingItems.forEach((item) => {
+    if (item.shipping_date) {
+      existingShippingDateBySku.set(
+        (item.sku ?? '').toLocaleLowerCase(),
+        item.shipping_date
+      );
+    }
+  });
+
+  return newItems.map((item) => {
+    const shippingDate = existingShippingDateBySku.get(
+      item.sku.toLocaleLowerCase()
+    );
+    return shippingDate ? { ...item, shipping_date: shippingDate } : item;
+  });
 };

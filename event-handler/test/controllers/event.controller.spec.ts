@@ -520,7 +520,13 @@ describe('Event Controller', () => {
           total_value: 1899,
           total_discount: 0,
           items: [
-            { sku: 'KEPT-SKU', name: 'Kept Item', quantity: 1, price: 1000 },
+            {
+              sku: 'KEPT-SKU',
+              name: 'Kept Item',
+              quantity: 1,
+              price: 1000,
+              shipping_date: { start: '2026-01-01', end: '2026-01-03' },
+            },
             { sku: 'STALE-SKU', name: 'Stale Item', quantity: 1, price: 899 },
           ],
           cart_id: 'test-cart-id',
@@ -578,6 +584,7 @@ describe('Event Controller', () => {
               width: undefined,
               length: undefined,
             },
+            shipping_date: { start: '2026-01-01', end: '2026-01-03' },
           },
         ],
         attributes: ['order-level-attribute'],
