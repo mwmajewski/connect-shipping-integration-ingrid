@@ -1338,6 +1338,76 @@ describe('ingrid-shipping.service', () => {
       expect(IngridApiClient.prototype.getCheckoutSession).toHaveBeenCalledTimes(2);
     });
 
+    test('should resend the Ingrid session update when a concurrent change left the total matching but the SKU still stale', async () => {
+      jest.spyOn(CommercetoolsApiClient.prototype, 'getCartById').mockResolvedValue({
+        ...cart,
+        custom: {
+          type: { typeId: 'type', id: 'type-id' },
+          fields: { ingridSessionId: 'VM2-00112233445566778899aabbccddeeff' },
+        },
+      });
+
+      jest
+        .spyOn(CommercetoolsApiClient.prototype, 'updateCartWithAddressAndShippingMethod')
+        .mockResolvedValue(cartWithShippingAddress);
+
+      const commercetoolsTotalTaxedValue = deductShippingCostFromCartTotalPrice(cartWithShippingAddress);
+
+      // total_value matches the cart from the very first fetch, so only the item-level check
+      // triggers the push: Ingrid still has the old, now-swapped SKU
+      const mockSessionWithStaleSku = {
+        ...mockIngridCheckoutSessionWithAddresses,
+        session: {
+          ...mockIngridCheckoutSessionWithAddresses.session,
+          cart: {
+            ...mockIngridCheckoutSessionWithAddresses.session.cart,
+            total_value: commercetoolsTotalTaxedValue,
+            items: [
+              { sku: 'OLD-SKU', quantity: 1, name: 'Old Product', price: commercetoolsTotalTaxedValue, discount: 0 },
+            ],
+          },
+        },
+      };
+      // the re-pull after the 409 still shows the stale SKU - a concurrent change elsewhere
+      // moved the total value momentarily but didn't fix the item itself, so the retry must
+      // still treat this as unresolved and resend
+      const mockSessionStillStale = mockSessionWithStaleSku;
+      jest
+        .spyOn(IngridApiClient.prototype, 'getCheckoutSession')
+        .mockResolvedValueOnce(mockSessionWithStaleSku)
+        .mockResolvedValueOnce(mockSessionStillStale);
+
+      const conflictError = new CustomError({
+        message: 'Request failed with status code 409',
+        code: 'INGRID_API_ERROR',
+        httpErrorStatus: 409,
+      });
+      const updatedSession = {
+        session: {
+          ...mockIngridCheckoutSessionWithAddresses.session,
+          checkout_session_id: 'VM2-00112233445566778899aabbccddeeff',
+        },
+        html_snippet: '<div>Updated Ingrid Checkout</div>',
+      };
+      const updateSessionSpy = jest
+        .spyOn(IngridApiClient.prototype, 'updateCheckoutSession')
+        .mockRejectedValueOnce(conflictError)
+        .mockResolvedValueOnce(updatedSession);
+
+      const result = await shippingService.update();
+
+      expect(result.data).toEqual({
+        success: true,
+        cartVersion: cartWithShippingAddress.version,
+        ingridSessionId: 'VM2-00112233445566778899aabbccddeeff',
+      });
+      // the refetched session still has the stale SKU, so the retry resent the push with the
+      // cart's current item
+      expect(updateSessionSpy).toHaveBeenCalledTimes(2);
+      const resentPayload = updateSessionSpy.mock.calls[1]?.[0];
+      expect(resentPayload?.cart.items[0]?.sku).toEqual('LPC-011');
+    });
+
     test('should not retry writing the cart on a non-conflict error', async () => {
       jest.spyOn(CommercetoolsApiClient.prototype, 'getCartById').mockResolvedValue({
         ...cart,
