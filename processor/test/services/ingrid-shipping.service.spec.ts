@@ -925,10 +925,19 @@ describe('ingrid-shipping.service', () => {
         },
       });
 
-      // Mock getting Ingrid checkout session, total_value excludes shipping (2599)
-      jest
-        .spyOn(IngridApiClient.prototype, 'getCheckoutSession')
-        .mockResolvedValue(mockIngridCheckoutSessionWithAddresses);
+      // Mock getting Ingrid checkout session, total_value excludes shipping (2599). Items match
+      // the cart's own line item (LPC-011 x1) so the item-level staleness check also passes,
+      // isolating this test to price-only equivalence.
+      jest.spyOn(IngridApiClient.prototype, 'getCheckoutSession').mockResolvedValue({
+        ...mockIngridCheckoutSessionWithAddresses,
+        session: {
+          ...mockIngridCheckoutSessionWithAddresses.session,
+          cart: {
+            ...mockIngridCheckoutSessionWithAddresses.session.cart,
+            items: [{ sku: 'LPC-011', quantity: 1, name: 'Luxe Pillow Cover', price: 2599, discount: 0 }],
+          },
+        },
+      });
 
       // Updated cart's taxedPrice total gross (3099) includes a 500 shipping cost.
       // 3099 - 500 = 2599, the same as Ingrid's total_value, so no push should fire.
@@ -984,6 +993,9 @@ describe('ingrid-shipping.service', () => {
           cart: {
             ...mockIngridCheckoutSessionWithAddresses.session.cart,
             total_value: 2600000,
+            // items match the cart's own line item (LPC-011 x1) so the item-level staleness
+            // check also passes, isolating this test to price-only equivalence.
+            items: [{ sku: 'LPC-011', quantity: 1, name: 'Luxe Pillow Cover', price: 2600000, discount: 0 }],
           },
         },
       });
@@ -1104,9 +1116,19 @@ describe('ingrid-shipping.service', () => {
         .mockResolvedValueOnce(cartWithSession)
         .mockResolvedValueOnce(refetchedCart);
 
-      jest
-        .spyOn(IngridApiClient.prototype, 'getCheckoutSession')
-        .mockResolvedValue(mockIngridCheckoutSessionWithAddresses);
+      // items match the cart's own line item (LPC-011 x1) so the item-level staleness check
+      // also passes - this test is only about the commercetools-side concurrency retry, not
+      // about triggering a push to Ingrid.
+      jest.spyOn(IngridApiClient.prototype, 'getCheckoutSession').mockResolvedValue({
+        ...mockIngridCheckoutSessionWithAddresses,
+        session: {
+          ...mockIngridCheckoutSessionWithAddresses.session,
+          cart: {
+            ...mockIngridCheckoutSessionWithAddresses.session.cart,
+            items: [{ sku: 'LPC-011', quantity: 1, name: 'Luxe Pillow Cover', price: 2599, discount: 0 }],
+          },
+        },
+      });
 
       const conflictError = Object.assign(new Error('ConcurrentModification'), { statusCode: 409 });
       jest
@@ -1222,7 +1244,8 @@ describe('ingrid-shipping.service', () => {
           },
         },
       };
-      // the re-pull after the 409 shows the session now already matches the cart total
+      // the re-pull after the 409 shows the session now already matches the cart total and
+      // items (LPC-011 x1, same as the cart's own line item), so the retry stops here
       const mockSessionNowConsistent = {
         ...mockIngridCheckoutSessionWithAddresses,
         session: {
@@ -1230,6 +1253,15 @@ describe('ingrid-shipping.service', () => {
           cart: {
             ...mockIngridCheckoutSessionWithAddresses.session.cart,
             total_value: commercetoolsTotalTaxedValue,
+            items: [
+              {
+                sku: 'LPC-011',
+                quantity: 1,
+                name: 'Luxe Pillow Cover',
+                price: commercetoolsTotalTaxedValue,
+                discount: 0,
+              },
+            ],
           },
         },
       };

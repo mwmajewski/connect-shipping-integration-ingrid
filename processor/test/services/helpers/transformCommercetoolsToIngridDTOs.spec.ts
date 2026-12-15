@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, jest, test } from '@jest/globals';
 import { cart, cartWithShippingAddress } from '../../mock/mock-cart';
-import { transformCommercetoolsCartToIngridPayload } from '../../../src/services/helpers/transformCommercetoolsToIngridDTOs';
+import {
+  isIngridCartStaleAgainstCart,
+  transformCommercetoolsCartToIngridPayload,
+} from '../../../src/services/helpers/transformCommercetoolsToIngridDTOs';
+import type { IngridCartItem } from '../../../src/clients/ingrid/types/ingrid.client.type';
 import { CustomError } from '../../../src/libs/fastify/errors';
 import { Cart } from '@commercetools/platform-sdk';
 
@@ -644,5 +648,81 @@ describe('transformCommercetoolsToIngridDTOs', () => {
     expect(result.cart.items[0]?.attributes).toBeDefined();
     expect(result.cart.items[0]?.attributes?.length).toStrictEqual(0);
     expect(result.cart.items[0]?.shipping_date).toBeDefined();
+  });
+});
+
+describe('isIngridCartStaleAgainstCart', () => {
+  const makeIngridItem = (sku: string, quantity: number): IngridCartItem => ({
+    sku,
+    quantity,
+    name: 'Test Product',
+    price: 1000,
+    discount: 0,
+  });
+
+  test('should return false when Ingrid cart items match the commercetools cart line items', () => {
+    const lineItem = cart.lineItems[0];
+    if (!lineItem) {
+      throw new Error('Test setup error: cart.lineItems[0] is undefined');
+    }
+
+    const result = isIngridCartStaleAgainstCart([makeIngridItem(lineItem.variant.sku!, lineItem.quantity)], [lineItem]);
+
+    expect(result).toStrictEqual(false);
+  });
+
+  test('should return true when the SKU differs even though price and quantity are unchanged', () => {
+    // mirrors a product swap on the cart that nets out to the same total - price alone
+    // can't catch this, since Ingrid's total_value would still match
+    const lineItem = cart.lineItems[0];
+    if (!lineItem) {
+      throw new Error('Test setup error: cart.lineItems[0] is undefined');
+    }
+
+    const result = isIngridCartStaleAgainstCart([makeIngridItem('DIFFERENT-SKU', lineItem.quantity)], [lineItem]);
+
+    expect(result).toStrictEqual(true);
+  });
+
+  test('should return true when quantity differs for the same SKU', () => {
+    const lineItem = cart.lineItems[0];
+    if (!lineItem) {
+      throw new Error('Test setup error: cart.lineItems[0] is undefined');
+    }
+
+    const result = isIngridCartStaleAgainstCart(
+      [makeIngridItem(lineItem.variant.sku!, lineItem.quantity + 1)],
+      [lineItem],
+    );
+
+    expect(result).toStrictEqual(true);
+  });
+
+  test('should return true when the Ingrid cart has an extra item not present on the commercetools cart', () => {
+    const lineItem = cart.lineItems[0];
+    if (!lineItem) {
+      throw new Error('Test setup error: cart.lineItems[0] is undefined');
+    }
+
+    const result = isIngridCartStaleAgainstCart(
+      [makeIngridItem(lineItem.variant.sku!, lineItem.quantity), makeIngridItem('EXTRA-SKU', 1)],
+      [lineItem],
+    );
+
+    expect(result).toStrictEqual(true);
+  });
+
+  test('should return false when SKUs only differ by case', () => {
+    const lineItem = cart.lineItems[0];
+    if (!lineItem) {
+      throw new Error('Test setup error: cart.lineItems[0] is undefined');
+    }
+
+    const result = isIngridCartStaleAgainstCart(
+      [makeIngridItem(lineItem.variant.sku!.toLowerCase(), lineItem.quantity)],
+      [lineItem],
+    );
+
+    expect(result).toStrictEqual(false);
   });
 });

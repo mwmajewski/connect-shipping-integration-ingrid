@@ -6,6 +6,7 @@ import { CustomError } from '../libs/fastify/errors';
 import { AbstractShippingService } from './abstract-shipping.service';
 import {
   deductShippingCostFromCartTotalPrice,
+  isIngridCartStaleAgainstCart,
   isValidIngridSessionId,
   transformCommercetoolsCartToIngridPayload,
   transformIngridDeliveryGroupsToCommercetoolsDataTypes,
@@ -172,8 +173,16 @@ export class IngridShippingService extends AbstractShippingService {
     const { total_value: ingridTotalValue } = ingridCheckoutSession.session.cart;
     const commercetoolsTotalTaxedValue = deductShippingCostFromCartTotalPrice(updatedCart);
 
-    // if prices are not the same, update Ingrid checkout session
-    if (ingridTotalValue !== commercetoolsTotalTaxedValue) {
+    // a same-priced product swap (one SKU replaced by another of equal price, or a cart edit
+    // that nets out to the same total) wouldn't move the price at all, so the price check alone
+    // can't be relied on to catch every drift - the item-level check below covers that gap.
+    const isCartItemsStale = isIngridCartStaleAgainstCart(
+      ingridCheckoutSession.session.cart.items,
+      updatedCart.lineItems,
+    );
+
+    // if prices or items are not the same, update Ingrid checkout session
+    if (ingridTotalValue !== commercetoolsTotalTaxedValue || isCartItemsStale) {
       // the price push below can make Ingrid re-select a delivery group, so the refreshed
       // session is written back to the cart to avoid leaving it stale
       ingridCheckoutSession = await this.updateIngridSessionWithConflictRetry(
@@ -185,9 +194,11 @@ export class IngridShippingService extends AbstractShippingService {
           checkout_session_id: ingridSessionId,
         }),
         // a concurrent change to the Ingrid session (e.g. the customer picking a different
-        // delivery option) can itself resolve the price drift that triggered this push, in
-        // which case there's nothing left to send
-        (session) => session.session.cart.total_value === commercetoolsTotalTaxedValue,
+        // delivery option) can itself resolve the drift that triggered this push, in which case
+        // there's nothing left to send
+        (session) =>
+          session.session.cart.total_value === commercetoolsTotalTaxedValue &&
+          !isIngridCartStaleAgainstCart(session.session.cart.items, updatedCart.lineItems),
       );
       updatedCart = await this.writeIngridSelectionToCart(updatedCart, ingridCheckoutSession, ingridTaxCategoryKey);
     }

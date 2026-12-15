@@ -93,6 +93,58 @@ const transformCommercetoolsCartToIngridCart = (ctCart: Cart, voucherCodes?: str
   return ingridCart;
 };
 
+/**
+ * Checks whether an Ingrid checkout session's cart items have drifted from a commercetools
+ * cart's current line items, by SKU and quantity.
+ *
+ * @remarks
+ * `update()` only pushes a full cart refresh to Ingrid when the compared total price differs,
+ * which misses a same-priced product swap (e.g. one SKU replaced by another of equal price,
+ * or a cart edit that happens to net out to the same total) - this catches those cases too, so
+ * `update()` can push a cart refresh to Ingrid on item drift even when the price matches.
+ *
+ * @param ingridCartItems - items currently on the Ingrid checkout session's cart
+ * @param cartLineItems - the commercetools cart's current line items
+ *
+ * @returns {boolean} true if the two item sets don't match (by SKU and quantity)
+ */
+export const isIngridCartStaleAgainstCart = (ingridCartItems: IngridCartItem[], cartLineItems: LineItem[]): boolean => {
+  // commercetools SKUs are case-sensitive, but compare case-insensitively here since a casing
+  // mismatch between what was sent to Ingrid and the cart's own casing isn't a real staleness -
+  // treating it as one would only trigger a harmless, unnecessary correction.
+  const toSkuQuantityMap = (items: { sku: string; quantity: number }[]): Map<string, number> =>
+    items.reduce((map, item) => {
+      const sku = item.sku.toLocaleLowerCase();
+      map.set(sku, (map.get(sku) ?? 0) + item.quantity);
+      return map;
+    }, new Map<string, number>());
+
+  const ingridSkus = toSkuQuantityMap(
+    ingridCartItems.map((item) => ({
+      sku: item.sku ?? '',
+      quantity: item.quantity,
+    })),
+  );
+  const cartSkus = toSkuQuantityMap(
+    cartLineItems.map((item) => ({
+      sku: item.variant.sku ?? '',
+      quantity: item.quantity,
+    })),
+  );
+
+  if (ingridSkus.size !== cartSkus.size) {
+    return true;
+  }
+
+  for (const [sku, quantity] of cartSkus) {
+    if (ingridSkus.get(sku) !== quantity) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
 export const deductShippingCostFromCartTotalPrice = (ctCart: Cart): number => {
   const shippingInfo = ctCart.shippingInfo;
   // deduct the shipping cost the cart total actually contains: a shipping cart discount lowers
