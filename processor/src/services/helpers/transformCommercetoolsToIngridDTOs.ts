@@ -109,12 +109,11 @@ const transformCommercetoolsCartToIngridCart = (ctCart: Cart, voucherCodes?: str
  * @returns {boolean} true if the two item sets don't match (by SKU and quantity)
  */
 export const isIngridCartStaleAgainstCart = (ingridCartItems: IngridCartItem[], cartLineItems: LineItem[]): boolean => {
-  // commercetools SKUs are case-sensitive, but compare case-insensitively here since a casing
-  // mismatch between what was sent to Ingrid and the cart's own casing isn't a real staleness -
-  // treating it as one would only trigger a harmless, unnecessary correction.
+  // commercetools SKUs are case-sensitive and distinct SKUs can differ only by case, so compare
+  // them as-is - the payload sent to Ingrid preserves the cart's own SKU casing too.
   const toSkuQuantityMap = (items: { sku: string; quantity: number }[]): Map<string, number> =>
     items.reduce((map, item) => {
-      const sku = item.sku.toLocaleLowerCase();
+      const sku = item.sku;
       map.set(sku, (map.get(sku) ?? 0) + item.quantity);
       return map;
     }, new Map<string, number>());

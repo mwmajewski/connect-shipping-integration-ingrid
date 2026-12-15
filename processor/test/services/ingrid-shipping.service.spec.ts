@@ -700,6 +700,52 @@ describe('ingrid-shipping.service', () => {
       expect(updateSessionSpy).toHaveBeenCalled();
     });
 
+    test('should update Ingrid session when SKU differs even though price and quantity are unchanged', async () => {
+      // mirrors a same-priced product swap on the cart: Ingrid's total_value still matches the
+      // cart's shipping-excluded total, so only the item-level check can catch this
+      jest.spyOn(CommercetoolsApiClient.prototype, 'getCartById').mockResolvedValue({
+        ...cart,
+        custom: {
+          type: { typeId: 'type', id: 'type-id' },
+          fields: { ingridSessionId: 'VM2-00112233445566778899aabbccddeeff' },
+        },
+      });
+
+      jest.spyOn(IngridApiClient.prototype, 'getCheckoutSession').mockResolvedValue({
+        ...mockIngridCheckoutSessionWithAddresses,
+        session: {
+          ...mockIngridCheckoutSessionWithAddresses.session,
+          cart: {
+            ...mockIngridCheckoutSessionWithAddresses.session.cart,
+            total_value: 2599,
+            items: [{ sku: 'OLD-SKU', quantity: 1, name: 'Old Product', price: 2599, discount: 0 }],
+          },
+        },
+      });
+
+      jest
+        .spyOn(CommercetoolsApiClient.prototype, 'updateCartWithAddressAndShippingMethod')
+        .mockResolvedValue(cartWithShippingAddress);
+
+      const updateSessionSpy = jest.spyOn(IngridApiClient.prototype, 'updateCheckoutSession').mockResolvedValue({
+        session: {
+          checkout_session_id: 'VM2-00112233445566778899aabbccddeeff',
+          status: 'active',
+          updated_at: '2021-01-01T00:00:00.000Z',
+          cart: mockIngridCheckoutSessionWithAddresses.session.cart,
+          delivery_groups: mockIngridCheckoutSessionWithAddresses.session.delivery_groups,
+          purchase_country: 'DE',
+        },
+        html_snippet: '<div>Updated Ingrid Checkout</div>',
+      });
+
+      await shippingService.update();
+
+      expect(updateSessionSpy).toHaveBeenCalled();
+      const pushedPayload = updateSessionSpy.mock.calls[0]?.[0];
+      expect(pushedPayload?.cart.items[0]?.sku).toEqual('LPC-011');
+    });
+
     test('should update cart with instabox availability token from Ingrid session', async () => {
       const deliveryGroup = mockIngridCheckoutSessionWithInstaboxToken.session.delivery_groups[0];
       if (!deliveryGroup?.addresses?.billing_address || !deliveryGroup?.addresses?.delivery_address) {

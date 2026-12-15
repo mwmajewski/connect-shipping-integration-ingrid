@@ -712,7 +712,9 @@ describe('isIngridCartStaleAgainstCart', () => {
     expect(result).toStrictEqual(true);
   });
 
-  test('should return false when SKUs only differ by case', () => {
+  test('should return true when SKUs only differ by case', () => {
+    // commercetools SKUs are case-sensitive, so a casing-only difference is a genuine drift,
+    // not a false positive to be normalized away
     const lineItem = cart.lineItems[0];
     if (!lineItem) {
       throw new Error('Test setup error: cart.lineItems[0] is undefined');
@@ -723,6 +725,6 @@ describe('isIngridCartStaleAgainstCart', () => {
       [lineItem],
     );
 
-    expect(result).toStrictEqual(false);
+    expect(result).toStrictEqual(true);
   });
 });
