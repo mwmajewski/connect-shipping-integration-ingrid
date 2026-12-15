@@ -15,15 +15,7 @@ import {
 import { SHIPMENT_STATE } from '../client/commercetools/types/commercetools.client.type';
 import type { IngridCompleteSessionResponse } from '../client/ingrid/types/ingrid.client.type';
 import { isValidIngridSessionId } from '../utils/ingrid-session-id.utils';
-import {
-  calculateOrderTotalDiscount,
-  deductShippingCostFromOrderTotalPrice,
-  isIngridCartStaleAgainstOrder,
-  preserveRetainedShippingDates,
-  transformCommercetoolsLineItemsToIngridCartItems,
-  transformCustomFieldsToIngridAttributes,
-  transformIngridAddressToCommercetoolsAddress,
-} from '../utils/transform.utils';
+import { transformIngridAddressToCommercetoolsAddress } from '../utils/transform.utils';
 
 /**
  * Tells apart a transient shipping-address write failure (network error/timeout, a commercetools
@@ -139,60 +131,6 @@ export const post = async (request: Request, response: Response) => {
   };
 
   const ingridClient = new IngridApiClient(ingridOpts);
-
-  // The cart Ingrid has on file for this session was only ever pushed by a /sessions/init or
-  // /sessions/update call during checkout - if the commercetools cart changed afterwards (e.g.
-  // an item removed) without a further call to Ingrid, completing the session now would freeze
-  // that stale item list into Ingrid's order summary even though the order actually placed is
-  // different.
-  try {
-    const orderLineItems = commercetoolsOrder.lineItems ?? [];
-    const sessionBeforeComplete =
-      await ingridClient.getCheckoutSession(ingridSessionId);
-    if (
-      isIngridCartStaleAgainstOrder(
-        sessionBeforeComplete.session.cart.items,
-        orderLineItems
-      )
-    ) {
-      logger.warn(
-        `Ingrid session ${ingridSessionId} cart for order ID ${orderId} is stale compared to the commercetools order, correcting before completing.`
-      );
-      await ingridClient.updateCheckoutSession({
-        checkout_session_id: ingridSessionId,
-        cart: {
-          ...sessionBeforeComplete.session.cart,
-          items: preserveRetainedShippingDates(
-            transformCommercetoolsLineItemsToIngridCartItems(
-              orderLineItems,
-              commercetoolsOrder.locale ?? 'en'
-            ),
-            sessionBeforeComplete.session.cart.items
-          ),
-          total_value:
-            deductShippingCostFromOrderTotalPrice(commercetoolsOrder),
-          total_discount: calculateOrderTotalDiscount(commercetoolsOrder),
-          attributes: transformCustomFieldsToIngridAttributes(
-            commercetoolsOrder.custom?.fields ?? {}
-          ),
-        },
-      });
-    }
-  } catch (error) {
-    // A network error/timeout or an Ingrid 5xx (CustomError 502, see ingrid.client.ts) is
-    // transient and might resolve on retry - don't risk silently completing with a stale cart,
-    // throw so the whole message is retried (same as a retryable shipping address write failure
-    // below). Anything else (a permanent Ingrid rejection, e.g. a malformed payload, or an
-    // unexpected failure in the comparison itself) won't succeed on retry, so log it and
-    // proceed to complete with whatever cart Ingrid already has rather than blocking order
-    // processing entirely.
-    if (error instanceof CustomError && error.statusCode === 502) {
-      throw error;
-    }
-    logger.error(
-      `Failed to verify/correct Ingrid session ${ingridSessionId} cart for order ID ${orderId} before completion: ${error instanceof Error ? error.message : String(error)}`
-    );
-  }
 
   const payLoad: IngridCompleteSessionRequestPayload = {
     checkout_session_id: ingridSessionId,

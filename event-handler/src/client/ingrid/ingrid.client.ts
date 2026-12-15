@@ -4,8 +4,6 @@ import {
   type IngridCompleteSessionRequestPayload,
   type IngridCompleteSessionResponse,
   type IngridGetSessionResponse,
-  type IngridUpdateSessionRequestPayload,
-  type IngridUpdateSessionResponse,
   IngridUrls,
 } from './types/ingrid.client.type';
 import CustomError from '../../errors/custom.error';
@@ -54,53 +52,6 @@ export default class IngridApiClient {
       throw new CustomError(
         isRetryable ? 502 : 202,
         `Failed to complete session on Ingrid. ${error instanceof Error ? error.message : String(error)}`,
-        {
-          cause: error instanceof Error ? error : new Error(String(error)),
-        }
-      );
-    }
-  }
-
-  /**
-   * Overwrites the cart on an existing, not-yet-completed Ingrid checkout session.
-   *
-   * @remarks
-   * Used to correct a session's cart right before completing it, when the cart Ingrid has on
-   * file (last synced by a `/sessions/init` or `/sessions/update` call during checkout) has
-   * drifted from the commercetools order actually placed - e.g. an item removed from the cart
-   * after the customer's last interaction with the Ingrid widget.
-   *
-   * @see {@link https://developer.ingrid.com/delivery_checkout/backend_integration/#update-checkout-session}
-   */
-  public async updateCheckoutSession(
-    payload: IngridUpdateSessionRequestPayload
-  ): Promise<IngridUpdateSessionResponse> {
-    try {
-      const response = await this.client.post(
-        IngridUrls.DELIVERY_CHECKOUT + '/session.update',
-        payload
-      );
-      return response.data as IngridUpdateSessionResponse;
-    } catch (error: unknown) {
-      logIngridErrorResponse(
-        error,
-        IngridUrls.DELIVERY_CHECKOUT + '/session.update'
-      );
-
-      // Unlike completeCheckoutSession/getCheckoutSession, a 409 here is also retryable: it
-      // means the session's cart was concurrently modified on Ingrid's side (e.g. by the
-      // delivery widget) since it was last fetched, so the stale snapshot this update was built
-      // from is no longer valid - retrying (refetching and recomparing) can succeed where
-      // retrying a plain 4xx never would.
-      const isRetryable =
-        axios.isAxiosError(error) &&
-        (!error.response ||
-          error.response.status >= 500 ||
-          error.response.status === 409);
-
-      throw new CustomError(
-        isRetryable ? 502 : 202,
-        `Failed to update session on Ingrid. ${error instanceof Error ? error.message : String(error)}`,
         {
           cause: error instanceof Error ? error : new Error(String(error)),
         }

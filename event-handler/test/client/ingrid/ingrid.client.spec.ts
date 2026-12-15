@@ -3,7 +3,6 @@ import IngridApiClient from '../../../src/client/ingrid/ingrid.client';
 import {
   IngridBasePath,
   IngridCompleteSessionRequestPayload,
-  IngridUpdateSessionRequestPayload,
   IngridUrls,
 } from '../../../src/client/ingrid/types/ingrid.client.type';
 import CustomError from '../../../src/errors/custom.error';
@@ -93,9 +92,7 @@ describe('IngridApiClient', () => {
         client.completeCheckoutSession(mockPayload)
       ).rejects.toMatchObject({
         statusCode: 202,
-        message: expect.stringContaining(
-          'Failed to complete session on Ingrid.'
-        ),
+        message: expect.stringContaining('Failed to complete session on Ingrid.'),
       });
     });
 
@@ -147,116 +144,6 @@ describe('IngridApiClient', () => {
 
       await expect(
         client.completeCheckoutSession(mockPayload)
-      ).rejects.toMatchObject({ statusCode: 202 });
-    });
-  });
-
-  describe('updateCheckoutSession', () => {
-    const mockPayload: IngridUpdateSessionRequestPayload = {
-      checkout_session_id: 'test-checkout-id',
-      cart: {
-        total_value: 1000,
-        total_discount: 0,
-        items: [],
-        cart_id: 'test-cart-id',
-      },
-    };
-
-    const mockResponse = {
-      data: {
-        session: {
-          checkout_session_id: 'test-session-id',
-          status: 'IN_PROGRESS',
-          updated_at: '2023-01-01T12:00:00Z',
-          cart: {
-            total_value: 1000,
-            total_discount: 0,
-            items: [],
-            cart_id: 'test-cart-id',
-          },
-          delivery_groups: [],
-          purchase_country: 'US',
-        },
-      },
-    } as AxiosResponse;
-
-    it('should successfully update a checkout session', async () => {
-      mockAxiosInstance.post.mockResolvedValueOnce(mockResponse);
-
-      const result = await client.updateCheckoutSession(mockPayload);
-
-      expect(mockAxiosInstance.post).toHaveBeenCalledWith(
-        IngridUrls.DELIVERY_CHECKOUT + '/session.update',
-        mockPayload
-      );
-      expect(result).toEqual(mockResponse.data);
-    });
-
-    it('should throw a non-retryable CustomError when the API call fails with a plain error', async () => {
-      const mockError = new Error('API error');
-      jest.mocked(axios.isAxiosError).mockReturnValue(false);
-      mockAxiosInstance.post.mockRejectedValueOnce(mockError);
-
-      await expect(
-        client.updateCheckoutSession(mockPayload)
-      ).rejects.toMatchObject({
-        statusCode: 202,
-        message: expect.stringContaining('Failed to update session on Ingrid.'),
-      });
-    });
-
-    it('should throw a retryable (502) CustomError on a network error with no response', async () => {
-      const networkError = Object.assign(new Error('fetch failed'), {
-        isAxiosError: true,
-        response: undefined,
-      });
-      jest.mocked(axios.isAxiosError).mockReturnValue(true);
-      mockAxiosInstance.post.mockRejectedValueOnce(networkError);
-
-      await expect(
-        client.updateCheckoutSession(mockPayload)
-      ).rejects.toMatchObject({ statusCode: 502 });
-    });
-
-    it('should throw a retryable (502) CustomError when Ingrid responds with a 5xx', async () => {
-      const serverError = Object.assign(new Error('Internal Server Error'), {
-        isAxiosError: true,
-        response: { status: 503 },
-      });
-      jest.mocked(axios.isAxiosError).mockReturnValue(true);
-      mockAxiosInstance.post.mockRejectedValueOnce(serverError);
-
-      await expect(
-        client.updateCheckoutSession(mockPayload)
-      ).rejects.toMatchObject({ statusCode: 502 });
-    });
-
-    it('should throw a retryable (502) CustomError when Ingrid responds with a 409 conflict', async () => {
-      // a 409 means the session's cart was concurrently modified on Ingrid's side since it was
-      // last fetched - the stale snapshot this update was built from is no longer valid, so this
-      // must be retried (refetch and recompare), not treated as a permanent rejection
-      const conflictError = Object.assign(new Error('Conflict'), {
-        isAxiosError: true,
-        response: { status: 409 },
-      });
-      jest.mocked(axios.isAxiosError).mockReturnValue(true);
-      mockAxiosInstance.post.mockRejectedValueOnce(conflictError);
-
-      await expect(
-        client.updateCheckoutSession(mockPayload)
-      ).rejects.toMatchObject({ statusCode: 502 });
-    });
-
-    it('should throw a non-retryable (202) CustomError when Ingrid responds with a 4xx other than 409', async () => {
-      const clientError = Object.assign(new Error('Bad Request'), {
-        isAxiosError: true,
-        response: { status: 400 },
-      });
-      jest.mocked(axios.isAxiosError).mockReturnValue(true);
-      mockAxiosInstance.post.mockRejectedValueOnce(clientError);
-
-      await expect(
-        client.updateCheckoutSession(mockPayload)
       ).rejects.toMatchObject({ statusCode: 202 });
     });
   });

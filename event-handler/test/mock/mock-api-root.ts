@@ -1,6 +1,5 @@
 import {
   ByProjectKeyOrdersRequestBuilder,
-  LineItem,
   OrderUpdate,
 } from '@commercetools/platform-sdk';
 import { jest } from '@jest/globals';
@@ -9,8 +8,6 @@ interface MockGetOrderResponse {
   body: {
     id?: string;
     version?: number;
-    locale?: string;
-    lineItems?: LineItem[];
     cart?: {
       obj?: {
         custom?: {
@@ -25,11 +22,6 @@ interface MockGetOrderResponse {
     shippingCustomFields?: {
       fields?: {
         ingridTransportOrderId?: string;
-      };
-    };
-    custom?: {
-      fields?: {
-        ingridAttributes?: string[];
       };
     };
   };

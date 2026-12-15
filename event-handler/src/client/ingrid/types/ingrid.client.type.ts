@@ -157,29 +157,9 @@ export type IngridDeliveryGroupWarehouse = {
 export type IngridCart = {
   total_value: number;
   total_discount: number;
-  items: IngridCartItem[];
+  items: unknown[];
   cart_id: string;
   groups?: unknown[];
-  vouchers?: string[];
-  attributes?: string[];
-};
-
-export type IngridCartItem = {
-  sku: string;
-  name: string;
-  quantity: number;
-  price: number;
-  attributes?: string[];
-  discount?: number;
-  image_url?: string;
-  shipping_date?: IngridShippingDate;
-  weight?: unknown;
-  dimensions?: {
-    height?: unknown;
-    width?: unknown;
-    length?: unknown;
-  };
-  [key: string]: unknown;
 };
 
 export type IngridDeliveryGroupSelection = {
@@ -337,14 +317,5 @@ export type IngridCompleteSessionResponse = {
 };
 
 export type IngridGetSessionResponse = {
-  session: IngridSession;
-};
-
-export type IngridUpdateSessionRequestPayload = {
-  checkout_session_id: string;
-  cart: IngridCart;
-};
-
-export type IngridUpdateSessionResponse = {
   session: IngridSession;
 };
