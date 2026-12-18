@@ -22,6 +22,19 @@ export enum IngridUrls {
 }
 
 /**
+ * Error body returned by Ingrid when a request fails, e.g. when a filter rule leaves no delivery option.
+ * @see {@link https://developer.ingrid.com/delivery_checkout/reference/#ErrorResponse}
+ */
+export type IngridErrorResponse = {
+  error: string;
+  details?: {
+    msg?: string;
+    cause?: number;
+    cause_text?: string;
+  };
+};
+
+/**
  * Response type for getting an Ingrid session
  * @see {@link https://developer.ingrid.com/delivery_checkout/reference/#GetSessionResponse}
  */
