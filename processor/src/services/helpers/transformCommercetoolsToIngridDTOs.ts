@@ -79,7 +79,7 @@ const transformCommercetoolsCartToIngridCart = (ctCart: Cart, voucherCodes?: str
     ctCart.totalPrice.fractionDigits,
   );
 
-  const lineItems = transformCommercetoolsLineItemsToIngridCartItems(ctCart.lineItems, ctCart.locale!);
+  const lineItems = transformCommercetoolsLineItemsToIngridCartItems(ctCart.lineItems, ctCart.locale!, ctCart.id);
   const ingridCart: IngridCart = {
     total_value: deductShippingCostFromCartTotalPrice(ctCart),
     total_discount: totalDiscount,
@@ -91,6 +91,57 @@ const transformCommercetoolsCartToIngridCart = (ctCart: Cart, voucherCodes?: str
     ingridCart.vouchers = voucherCodes;
   }
   return ingridCart;
+};
+
+/**
+ * Checks whether an Ingrid checkout session's cart items have drifted from a commercetools
+ * cart's current line items, by SKU and quantity.
+ *
+ * @remarks
+ * `update()` only pushes a full cart refresh to Ingrid when the compared total price differs,
+ * which misses a same-priced product swap (e.g. one SKU replaced by another of equal price,
+ * or a cart edit that happens to net out to the same total) - this catches those cases too, so
+ * `update()` can push a cart refresh to Ingrid on item drift even when the price matches.
+ *
+ * @param ingridCartItems - items currently on the Ingrid checkout session's cart
+ * @param cartLineItems - the commercetools cart's current line items
+ *
+ * @returns {boolean} true if the two item sets don't match (by SKU and quantity)
+ */
+export const isIngridCartStaleAgainstCart = (ingridCartItems: IngridCartItem[], cartLineItems: LineItem[]): boolean => {
+  // commercetools SKUs are case-sensitive and distinct SKUs can differ only by case, so compare
+  // them as-is - the payload sent to Ingrid preserves the cart's own SKU casing too.
+  const toSkuQuantityMap = (items: { sku: string; quantity: number }[]): Map<string, number> =>
+    items.reduce((map, item) => {
+      const sku = item.sku;
+      map.set(sku, (map.get(sku) ?? 0) + item.quantity);
+      return map;
+    }, new Map<string, number>());
+
+  const ingridSkus = toSkuQuantityMap(
+    ingridCartItems.map((item) => ({
+      sku: item.sku ?? '',
+      quantity: item.quantity,
+    })),
+  );
+  const cartSkus = toSkuQuantityMap(
+    cartLineItems.map((item) => ({
+      sku: item.variant.sku ?? '',
+      quantity: item.quantity,
+    })),
+  );
+
+  if (ingridSkus.size !== cartSkus.size) {
+    return true;
+  }
+
+  for (const [sku, quantity] of cartSkus) {
+    if (ingridSkus.get(sku) !== quantity) {
+      return true;
+    }
+  }
+
+  return false;
 };
 
 export const deductShippingCostFromCartTotalPrice = (ctCart: Cart): number => {
@@ -117,11 +168,16 @@ export const deductShippingCostFromCartTotalPrice = (ctCart: Cart): number => {
  *
  * @param {LineItem[]} items - commercetools line items
  * @param {string} locale - commercetools locale
+ * @param {string} cartId - commercetools cart id, for log correlation
  *
  * @returns {IngridCartItem[]} ingrid cart items
  */
-const transformCommercetoolsLineItemsToIngridCartItems = (items: LineItem[], locale: string): IngridCartItem[] => {
-  return items.map((item) => transformCommercetoolsLineItemToIngridCartItem(item, locale));
+const transformCommercetoolsLineItemsToIngridCartItems = (
+  items: LineItem[],
+  locale: string,
+  cartId: string,
+): IngridCartItem[] => {
+  return items.map((item) => transformCommercetoolsLineItemToIngridCartItem(item, locale, cartId));
 };
 
 /**
@@ -129,10 +185,15 @@ const transformCommercetoolsLineItemsToIngridCartItems = (items: LineItem[], loc
  *
  * @param {LineItem} item - commercetools line item
  * @param {string} locale - commercetools locale
+ * @param {string} cartId - commercetools cart id, for log correlation
  *
  * @returns {IngridCartItem} ingrid cart item
  */
-const transformCommercetoolsLineItemToIngridCartItem = (item: LineItem, locale: string): IngridCartItem => {
+const transformCommercetoolsLineItemToIngridCartItem = (
+  item: LineItem,
+  locale: string,
+  cartId: string,
+): IngridCartItem => {
   const imageUrl = getImageUrl(item);
   const lineItemDiscount = calculateLineItemDiscount(item);
 
@@ -141,6 +202,7 @@ const transformCommercetoolsLineItemToIngridCartItem = (item: LineItem, locale: 
   const width = item.variant.attributes?.find((attr) => attr.name.toLocaleLowerCase() === 'width')?.value;
   const length = item.variant.attributes?.find((attr) => attr.name.toLocaleLowerCase() === 'length')?.value;
   const shippingDate: IngridShippingDate | undefined = transformCommercetoolsHandlingTimeToShippingDate(
+    cartId,
     item.id,
     item.custom?.fields ?? {},
   ); // item.custom.fields may be undefined
@@ -192,11 +254,14 @@ const transformCommercetoolsCustomFieldsToIngridCustomFields = (fields: FieldCon
 /**
  * Transform handling time stored inside commercetools line item custom fields to ingrid shipping date
  *
+ * @param {string} cartId - commercetools cart id, for log correlation
+ * @param {string} lineItemId - commercetools line item id
  * @param {FieldContainer} fields - commercetools field container
  *
  * @returns {IngridShippingDate|undefined} ingrid shipping date or undefined if handling time is not found in commercetools line item custom fields
  */
 const transformCommercetoolsHandlingTimeToShippingDate = (
+  cartId: string,
   lineItemId: string,
   fields: FieldContainer,
 ): IngridShippingDate | undefined => {
@@ -205,7 +270,7 @@ const transformCommercetoolsHandlingTimeToShippingDate = (
     .map(([_, value]) => value)[0]; // numberOfHandlingDays would be undefined if not found
 
   if (isNaN(Number(numberOfHandlingDays)) || Number(numberOfHandlingDays) < 0) {
-    appLogger.error(`Invalid handling time for line item ${lineItemId}: ${numberOfHandlingDays}`);
+    appLogger.error(`Invalid handling time for cart ${cartId}, line item ${lineItemId}: ${numberOfHandlingDays}`);
     return undefined;
   }
 
@@ -217,6 +282,11 @@ const transformCommercetoolsHandlingTimeToShippingDate = (
     end: shippingDateEndTime.toISOString(),
     start: shippingDateStartTime.toISOString(),
   };
+
+  appLogger.info(
+    `[HANDLING-TIME]: Cart ${cartId}, line item ${lineItemId} using handlingTime ${Number(numberOfHandlingDays)} day(s), shipping_date ${ingridShippingDate.start} - ${ingridShippingDate.end}.`,
+  );
+
   return ingridShippingDate;
 };
 
