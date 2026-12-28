@@ -7,6 +7,7 @@ import type {
 
 import type { BaseOptions } from "../shipping-enabler/shipping-enabler-ingrid";
 import { replaceScriptNode } from "../utils/html-node.util";
+import { ConnectorError } from "../errors/connector.error";
 import type { DataChangedMeta, SummaryChangedMeta } from "./types/default.type";
 import type { Api } from "./types/default.type";
 export class DefaultComponentBuilder implements ShippingComponentBuilder {
@@ -55,7 +56,7 @@ export class DefaultComponent implements ShippingComponent {
 
       const data = await response.json();
       if (!data.success) {
-        throw new Error(data.message)
+        throw new ConnectorError(data.message, data.errors?.[0]?.code)
       }
 
       const clientElement = document.querySelector(
@@ -112,7 +113,7 @@ export class DefaultComponent implements ShippingComponent {
       });
       const data = await response.json();
       if (!data.success) {
-        throw new Error(data.message)
+        throw new ConnectorError(data.message, data.errors?.[0]?.code)
       }
       this.onUpdateCompleted({
         isSuccess: data.success,

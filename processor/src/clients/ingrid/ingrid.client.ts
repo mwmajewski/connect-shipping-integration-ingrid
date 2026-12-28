@@ -5,6 +5,7 @@ import {
   IngridBasePath,
   type IngridCreateSessionRequestPayload,
   type IngridCreateSessionResponse,
+  type IngridErrorResponse,
   type IngridGetSessionResponse,
   type IngridUpdateSessionRequestPayload,
   type IngridUpdateSessionResponse,
@@ -156,7 +157,9 @@ const createClient = (opts: { apiSecret: string; environment: keyof typeof Ingri
   instance.interceptors.response.use(
     (response) => response,
     (error) => {
+      let causeText: string | undefined;
       if (axios.isAxiosError(error) && error.response) {
+        causeText = (error.response.data as IngridErrorResponse)?.details?.cause_text;
         appLogger.error(
           `[ERROR]: Ingrid API responded with status ${error.response.status} for ${error.config?.method?.toUpperCase()} ${error.config?.url}: ${JSON.stringify(error.response.data)}`,
         );
@@ -164,7 +167,7 @@ const createClient = (opts: { apiSecret: string; environment: keyof typeof Ingri
 
       throw new CustomError({
         message: error?.message,
-        code: error.code || '',
+        code: causeText || error.code || '',
         httpErrorStatus: error.status || 500,
         cause: error,
       });

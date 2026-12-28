@@ -193,6 +193,48 @@ describe('Ingrid Client', () => {
     });
   });
 
+  describe('create Ingrid checkout session rejected due to no shipping options ', () => {
+    test('shouldSetErrorCodeFromCauseText_whenIngridNamesACause', async () => {
+      // given
+      mockServer.use(
+        http.post(`${IngridBasePath.STAGING}${IngridUrls.DELIVERY_CHECKOUT}/session.create`, () => {
+          return HttpResponse.json(
+            {
+              error: 'failed to get any shipping parameters',
+              details: { msg: 'no shipping options found', cause: 2002, cause_text: 'COS_NO_SHIPPING_OPTIONS_FOUND' },
+            },
+            { status: 400 },
+          );
+        }),
+      );
+      const client = new IngridApiClient(opts);
+
+      // when
+      // then
+      await expect(client.createCheckoutSession(mockCreateCheckoutSessionRequest)).rejects.toMatchObject({
+        code: 'COS_NO_SHIPPING_OPTIONS_FOUND',
+        httpErrorStatus: 400,
+      });
+    });
+
+    test('shouldFallBackToTransportCode_whenIngridNamesNoCause', async () => {
+      // given
+      mockServer.use(
+        http.post(`${IngridBasePath.STAGING}${IngridUrls.DELIVERY_CHECKOUT}/session.create`, () => {
+          return HttpResponse.json({ error: 'something else went wrong' }, { status: 400 });
+        }),
+      );
+      const client = new IngridApiClient(opts);
+
+      // when
+      // then
+      await expect(client.createCheckoutSession(mockCreateCheckoutSessionRequest)).rejects.toMatchObject({
+        code: 'ERR_BAD_REQUEST',
+        httpErrorStatus: 400,
+      });
+    });
+  });
+
   describe('create Ingrid checkout session with server error ', () => {
     test('should retry 5 times and throw error ', async () => {
       const mockRequestHandler: HttpHandler = mockRequest(
